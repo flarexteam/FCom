@@ -1,0 +1,104 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+    "codes": {
+      "$code": {
+        ".read": "auth != null",
+        ".write": "auth != null && newData.val() === auth.uid && (!data.exists() || data.val() === auth.uid)",
+        ".validate": "newData.isString()"
+      }
+    },
+    "groupCodes": {
+      "$code": {
+        ".read": "auth != null",
+        ".write": "auth != null && !data.exists()",
+        ".validate": "newData.isString()"
+      }
+    },
+    "users": {
+      "$uid": {
+        "code": {
+          ".read": "auth != null && auth.uid === $uid",
+          ".write": "auth != null && auth.uid === $uid && !data.exists()",
+          ".validate": "newData.isString() && newData.val().length === 5"
+        },
+        "p": {
+          ".read": "auth != null",
+          ".write": "auth != null && auth.uid === $uid",
+          ".validate": "newData.hasChildren(['code']) && newData.child('code').val() === root.child('users/' + $uid + '/code').val()",
+          "name": { ".validate": "newData.isString() && newData.val().length <= 40" },
+          "bio": { ".validate": "newData.isString() && newData.val().length <= 150" },
+          "instagram": { ".validate": "newData.isString() && newData.val().length <= 100" },
+          "telegram": { ".validate": "newData.isString() && newData.val().length <= 100" },
+          "website": { ".validate": "newData.isString() && newData.val().length <= 200" }
+        },
+        "contacts": {
+          ".read": "auth != null && auth.uid === $uid",
+          "$other": {
+            ".write": "auth != null && (auth.uid === $uid || auth.uid === $other)"
+          }
+        },
+        "blocked": {
+          ".read": "auth != null && auth.uid === $uid",
+          ".write": "auth != null && auth.uid === $uid"
+        },
+        "cleared": {
+          ".read": "auth != null && auth.uid === $uid",
+          ".write": "auth != null && auth.uid === $uid"
+        },
+        "fcm": {
+          ".read": "auth != null && auth.uid === $uid",
+          ".write": "auth != null && auth.uid === $uid"
+        },
+        "groups": {
+          ".read": "auth != null && auth.uid === $uid",
+          "$gid": {
+            ".write": "auth != null && (auth.uid === $uid || root.child('groups/' + $gid + '/members/' + auth.uid).exists())"
+          }
+        }
+      }
+    },
+    "chats": {
+      "$chatId": {
+        ".read": "auth != null && $chatId.contains(auth.uid)",
+        "messages": {
+          "$mid": {
+            ".write": "auth != null && $chatId.contains(auth.uid) && !data.exists() && newData.child('s').val() === auth.uid && !root.child('users/' + $chatId.replace(auth.uid, '').replace('_', '') + '/blocked/' + auth.uid).exists()",
+            ".validate": "newData.hasChildren(['s', 'k', 'ts'])",
+            "st": {
+              ".write": "auth != null && $chatId.contains(auth.uid) && data.exists() && data.parent().child('s').val() !== auth.uid && newData.val() === 'r'"
+            }
+          }
+        },
+        "typing": {
+          "$uid": {
+            ".write": "auth != null && auth.uid === $uid && $chatId.contains(auth.uid)"
+          }
+        }
+      }
+    },
+    "groups": {
+      "$gid": {
+        ".read": "auth != null && root.child('groups/' + $gid + '/members/' + auth.uid).exists()",
+        ".write": "auth != null && !data.exists() && newData.child('members/' + auth.uid).exists()",
+        "members": {
+          "$uid": {
+            ".write": "auth != null && (auth.uid === $uid || root.child('groups/' + $gid + '/members/' + auth.uid).exists())"
+          }
+        },
+        "messages": {
+          "$mid": {
+            ".write": "auth != null && !data.exists() && newData.child('s').val() === auth.uid && root.child('groups/' + $gid + '/members/' + auth.uid).exists()",
+            ".validate": "newData.hasChildren(['s', 'k', 'ts'])"
+          }
+        }
+      }
+    },
+    "reports": {
+      "$rid": {
+        ".write": "auth != null && !data.exists()"
+      }
+    }
+  }
+}

@@ -1,4 +1,5 @@
-<string name="web_client_id">637419317674-erbb2eka7f248oeom5qhvkemafmdqtle.apps.googleusercontent.com</string>
+
 <resources>
+    <string name="web_client_id">637419317674-erbb2eka7f248oeom5qhvkemafmdqtle.apps.googleusercontent.com</string>
     <string name="app_name">FCom</string>
 </resources>

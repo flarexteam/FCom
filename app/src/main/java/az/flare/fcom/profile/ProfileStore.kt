@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
 import java.io.File
+import az.flare.fcom.data.FireRepo
 import kotlin.random.Random
 
 data class Profile(
@@ -52,6 +53,10 @@ class ProfileStore(context: Context) {
         )
     }
 
+    fun setCode(code: String) {
+        prefs.edit().putString("code", code).apply()
+    }
+
     fun save(p: Profile) {
         prefs.edit()
             .putString("name", p.name)
@@ -61,13 +66,15 @@ class ProfileStore(context: Context) {
             .putString("website", p.website)
             .putString("avatar", p.avatarPath)
             .apply()
+            FireRepo.pushProfile(p)
     }
 
     // Şəkli 512px-ə qədər kiçildib daxili yaddaşa yazır, yeni yolu qaytarır
     fun saveAvatar(uri: Uri): String? {
         val resolver = appContext.contentResolver
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) } ?: return null
+        resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+        if (bounds.outWidth <= 0) return null
         var sample = 1
         while (maxOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= 512) sample *= 2
         val opts = BitmapFactory.Options().apply { inSampleSize = sample }

@@ -1,5 +1,6 @@
 package az.flare.fcom.data
 
+import az.flare.fcom.AppConfig
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -7,7 +8,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 object Config {
-    const val BASE_URL = "https://api.example.com"
+    val BASE_URL: String get() = AppConfig.SERVER_URL.trimEnd('/')
 }
 
 class CodeException(message: String) : Exception(message)
@@ -19,6 +20,7 @@ object CodeApi {
         post("/auth/verify-code", token, JSONObject().put("code", code))
 
     private suspend fun post(path: String, token: String, body: JSONObject) = withContext(Dispatchers.IO) {
+        if (Config.BASE_URL.isBlank()) throw CodeException("Server ünvanı daxil edilməyib")
         val c = URL(Config.BASE_URL + path).openConnection() as HttpURLConnection
         try {
             c.requestMethod = "POST"
@@ -31,7 +33,11 @@ object CodeApi {
             val code = c.responseCode
             if (code !in 200..299) {
                 throw CodeException(
-                    if (code == 400) "Kod yanlışdır və ya vaxtı bitib" else "Server xətası ($code)"
+                    when (code) {
+                        400 -> "Kod yanlışdır və ya vaxtı bitib"
+                        429 -> "Çox tez-tez cəhd edildi, bir az gözlə"
+                        else -> "Server xətası ($code)"
+                    }
                 )
             }
         } finally {

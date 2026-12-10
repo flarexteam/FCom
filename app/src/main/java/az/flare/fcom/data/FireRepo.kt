@@ -251,7 +251,13 @@ object FireRepo {
             url = s.child("u").getValue(String::class.java).orEmpty(),
             durationMs = s.child("d").getValue(Long::class.java) ?: 0L,
             sizeBytes = s.child("z").getValue(Long::class.java) ?: 0L,
-            status = status
+            status = status,
+            replyTo = s.child("rp").getValue(String::class.java).orEmpty(),
+            reactions = s.child("r").children.mapNotNull { r ->
+                val k = r.key
+                val v = r.getValue(String::class.java)
+                if (k != null && v != null) k to v else null
+            }.toMap()
         )
     }
 

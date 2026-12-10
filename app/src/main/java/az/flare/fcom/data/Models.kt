@@ -20,7 +20,9 @@ data class Message(
     val url: String = "",
     val durationMs: Long = 0,
     val sizeBytes: Long = 0,
-    val status: MsgStatus = MsgStatus.SENT
+    val status: MsgStatus = MsgStatus.SENT,
+    val replyTo: String = "",
+    val reactions: Map<String, String> = emptyMap()
 )
 
 data class ChatItem(val id: String, val title: String, val code: String)

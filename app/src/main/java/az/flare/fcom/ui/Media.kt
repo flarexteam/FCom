@@ -120,6 +120,7 @@ class VoicePlayer {
         playing = true
     }
 
+    @JvmName("applySpeed")
     fun setSpeed(value: Float) {
         speed = value
         player?.let { if (it.isPlaying) applySpeed(it) }

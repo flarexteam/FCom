@@ -51,11 +51,13 @@ object AppSettings {
         prefs?.edit()?.putString("theme", mode.name)?.apply()
     }
 
+    @JvmName("applyWallpaper")
     fun setWallpaper(w: Wallpaper) {
         wallpaper = w
         prefs?.edit()?.putString("wallpaper", w.name)?.apply()
     }
 
+    @JvmName("applyLiveLocation")
     fun setLiveLocation(on: Boolean) {
         liveLocation = on
         prefs?.edit()?.putBoolean("liveLocation", on)?.apply()

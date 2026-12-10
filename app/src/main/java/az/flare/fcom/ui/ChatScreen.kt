@@ -6,6 +6,11 @@ import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.SystemClock
 import android.provider.OpenableColumns
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Search
+import az.flare.fcom.data.ContactPrefs
+import az.flare.fcom.data.MessageOps
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -140,7 +145,8 @@ fun ChatScreen(
     onCall: (Boolean) -> Unit,
     onToggleBlock: () -> Unit,
     onAddMembers: () -> Unit,
-    onLeaveGroup: () -> Unit
+    onLeaveGroup: () -> Unit,
+    onOpenInfo: () -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -154,6 +160,13 @@ fun ChatScreen(
     var showGifs by remember { mutableStateOf(false) }
     var recording by remember { mutableStateOf(false) }
     var uploading by remember { mutableStateOf(false) }
+    ContactPrefs.init(context)
+    var actionFor by remember { mutableStateOf<Message?>(null) }
+    var replyTo by remember { mutableStateOf<Message?>(null) }
+    var forwardMsg by remember { mutableStateOf<Message?>(null) }
+    var searchQuery by remember { mutableStateOf<String?>(null) }
+    val shownMessages = searchQuery?.takeIf { it.isNotBlank() }
+        ?.let { q -> messages.filter { it.text.contains(q, ignoreCase = true) } } ?: messages
     var elapsed by remember { mutableLongStateOf(0L) }
     val listState = rememberLazyListState()
     val recorder = remember { VoiceRecorder(context) }
@@ -331,7 +344,12 @@ fun ChatScreen(
         modifier = Modifier.imePadding(),
         topBar = {
             TopAppBar(
-                title = { Text(conv.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                title = {
+                    Column(Modifier.clickable { onOpenInfo() }) {
+                        Text(ContactPrefs.nickname(conv.otherUid ?: "") ?: conv.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        conv.otherUid?.let { PresenceText(it) }
+                    }
+                },
                 navigationIcon = {
                     IconButton(onClick = { if (recording) finishRecording(false) else onBack() }) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, null)
@@ -362,6 +380,11 @@ fun ChatScreen(
                                 onClick = { menu = false; onCall(true) }
                             )
                         }
+                        DropdownMenuItem(
+                            text = { Text("Mesajlarda axtar") },
+                            leadingIcon = { Icon(Icons.Default.Search, null) },
+                            onClick = { menu = false; searchQuery = "" }
+                        )
                         DropdownMenuItem(
                             text = { Text("Çatı təmizlə") },
                             leadingIcon = { Icon(Icons.Default.Delete, null) },
@@ -395,6 +418,16 @@ fun ChatScreen(
     ) { padding ->
         Box(Modifier.padding(padding).fillMaxSize()) {
             WallpaperLayer()
+            searchQuery?.let { q ->
+                OutlinedTextField(
+                    value = q,
+                    onValueChange = { searchQuery = it },
+                    placeholder = { Text("Mesajlarda axtar") },
+                    trailingIcon = { IconButton(onClick = { searchQuery = null }) { Icon(Icons.Default.Close, null) } },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)
+                )
+            }
             Column(Modifier.fillMaxSize()) {
                 LazyColumn(
                     state = listState,
@@ -402,20 +435,28 @@ fun ChatScreen(
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                     contentPadding = PaddingValues(vertical = 8.dp)
                 ) {
-                    items(messages, key = { it.id }) { m ->
-                        MessageBubble(
-                            m = m,
-                            shift = shift,
-                            player = player,
-                            loader = gifLoader,
-                            showSender = conv.isGroup && !m.mine,
-                            onPlay = { playVoice(m) },
-                            onOpenFile = { openFile(m) }
-                        )
+                    items(shownMessages, key = { it.id }) { m ->
+                        Column(
+                            Modifier.fillMaxWidth().combinedClickable(onClick = {}, onLongClick = { actionFor = m }),
+                            horizontalAlignment = if (m.mine) Alignment.End else Alignment.Start
+                        ) {
+                            if (m.replyTo.isNotBlank()) ReplyQuote(m.replyTo)
+                            MessageBubble(
+                                m = m,
+                                shift = shift,
+                                player = player,
+                                loader = gifLoader,
+                                showSender = conv.isGroup && !m.mine,
+                                onPlay = { playVoice(m) },
+                                onOpenFile = { openFile(m) }
+                            )
+                            ReactionsRow(m)
+                        }
                     }
                     if (peerTyping) item { TypingIndicator() }
                 }
                 if (uploading) LinearProgressIndicator(Modifier.fillMaxWidth())
+                replyTo?.let { ReplyBar(previewOf(it)) { replyTo = null } }
                 when {
                     blocked -> BlockedBar(onToggleBlock)
                     recording -> RecordingBar(
@@ -429,7 +470,21 @@ fun ChatScreen(
                         onSend = {
                             val text = input.trim()
                             if (text.isNotEmpty()) {
-                                send(MsgKind.TEXT, text = text)
+                                val quoted = replyTo
+                                if (quoted != null) {
+                                    scope.launch {
+                                        try {
+                                            MessageOps.sendReply(conv, text, previewOf(quoted), myName)
+                                        } catch (e: CancellationException) {
+                                            throw e
+                                        } catch (e: Exception) {
+                                            toast("Mesaj göndərilmədi")
+                                        }
+                                    }
+                                    replyTo = null
+                                } else {
+                                    send(MsgKind.TEXT, text = text)
+                                }
                                 input = ""
                             }
                         },
@@ -458,7 +513,33 @@ fun ChatScreen(
             }
         )
     }
-
+    actionFor?.let { m ->
+        MessageActionDialog(
+            m = m,
+            onReact = { e ->
+                actionFor = null
+                scope.launch { runCatching { MessageOps.react(conv, m.id, e, m.reactions[FireRepo.uid]) } }
+            },
+            onReply = { replyTo = m; actionFor = null },
+            onCopy = { clipboard.setText(AnnotatedString(m.text)); toast("Kopyalandı"); actionFor = null },
+            onForward = { forwardMsg = m; actionFor = null },
+            onDelete = {
+                actionFor = null
+                scope.launch { runCatching { MessageOps.delete(conv, m.id) }.onFailure { toast("Mesaj silinmədi") } }
+            },
+            onDismiss = { actionFor = null }
+        )
+    }
+    forwardMsg?.let { m ->
+        ForwardDialog(onDismiss = { forwardMsg = null }) { target ->
+            forwardMsg = null
+            scope.launch {
+                runCatching { FireRepo.send(target, m.kind, m.text, m.url, m.durationMs, m.sizeBytes, myName) }
+                    .onSuccess { toast("Yönləndirildi") }
+                    .onFailure { toast("Yönləndirilmədi") }
+            }
+        }
+    }
     when (dialog) {
         ChatDialog.CLEAR -> ConfirmDialog("Çatı təmizlə", "Bütün mesajlar bu cihazdakı çatdan silinəcək.", "Təmizlə", { dialog = null }) {
             messages.maxOfOrNull { it.ts }?.let { FireRepo.clearChat(conv, it) }

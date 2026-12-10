@@ -7,6 +7,15 @@ import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.activity.compose.BackHandler
+import androidx.compose.material.icons.filled.Circle
+import az.flare.fcom.call.CallActivity
+import az.flare.fcom.call.CallManager
+import az.flare.fcom.call.CallSetup
+import az.flare.fcom.data.ContactPrefs
+import az.flare.fcom.data.Presence
+import az.flare.fcom.data.StatusItem
+import az.flare.fcom.data.chatKey
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -80,12 +89,16 @@ import com.google.firebase.messaging.FirebaseMessaging
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
-data class CallItem(val id: Long, val name: String, val video: Boolean, val seconds: Long, val time: String)
-private data class CallState(val name: String, val video: Boolean)
+
+data class CallItem(
+    val id: Long, val name: String, val video: Boolean, val seconds: Long, val time: String,
+    val peerUid: String = "", val incoming: Boolean = false, val answered: Boolean = true
+)
 
 private enum class HomeTab(val label: String, val icon: ImageVector) {
     CHATS("Çatlar", Icons.Default.Email),
     GROUPS("Qruplar", Icons.Default.Groups),
+    STATUS("Status", Icons.Default.Circle),
     CALLS("Zənglər", Icons.Default.Call),
     PROFILE("Profil", Icons.Default.Person)
 }
@@ -100,6 +113,7 @@ fun MainScreen(
     defaultName: String = FirebaseAuth.getInstance().currentUser?.displayName.orEmpty()
 ) {
     val context = LocalContext.current
+    ContactPrefs.init(context)
     var ready by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
     var attempt by remember { mutableIntStateOf(0) }
@@ -169,13 +183,43 @@ private fun HomeHost(onLogout: () -> Unit) {
     var showSettings by remember { mutableStateOf(false) }
     var dialog by remember { mutableStateOf<DialogType?>(null) }
     var membersFor by remember { mutableStateOf<String?>(null) }
-    var call by remember { mutableStateOf<CallState?>(null) }
+    var showSearch by remember { mutableStateOf(false) }
+    var showAdd by remember { mutableStateOf(false) }
+    var showInfo by remember { mutableStateOf(false) }
+    var unlockedId by remember { mutableStateOf<String?>(null) }
+    var creatingStatus by remember { mutableStateOf(false) }
+    var viewing by remember { mutableStateOf<List<StatusItem>?>(null) }
     val callLog = remember { mutableStateListOf<CallItem>() }
 
     fun toast(text: String) = Toast.makeText(context, text, Toast.LENGTH_SHORT).show()
+    fun startCall(uid: String?, name: String, video: Boolean) {
+        if (uid.isNullOrEmpty()) {
+            toast("Qrup zəngləri dəstəklənmir")
+            return
+        }
+        context.startActivity(CallActivity.outgoing(context, uid, name, video))
+    }
+
+    LaunchedEffect(Unit) {
+        Presence.connect()
+        CallSetup.ensureFullScreen(context)
+        CallManager.finished.collect { r ->
+            if (r != null) {
+                callLog.add(0, CallItem(System.nanoTime(), r.name, r.video, r.seconds, nowTime(), r.peerUid, r.incoming, r.answered))
+                CallManager.consumeFinished()
+            }
+        }
+    }
+
+    val viewList = viewing
+    BackHandler(enabled = showSearch || showAdd || creatingStatus || showInfo) {
+        showSearch = false
+        showAdd = false
+        creatingStatus = false
+        showInfo = false
+    }
 
     val currentId = openId
-    val activeCall = call
     val conv = remember(currentId, chats, groups) {
         chats.firstOrNull { it.id == currentId }
             ?.let { Conversation(FireRepo.pairId(me, it.id), it.title, false, it.id, it.code) }
@@ -189,29 +233,70 @@ private fun HomeHost(onLogout: () -> Unit) {
             call = null
         }
 
+        creatingStatus -> StatusCreatePage(onBack = { creatingStatus = false }, onPosted = { creatingStatus = false })
+
+        viewList != null -> StatusViewer(viewList, chats) { viewing = null }
+
+        showSearch -> SearchPage(chats, onBack = { showSearch = false }) { showSearch = false; openId = it }
+
+        showAdd -> AddContactPage(onBack = { showAdd = false }) { showAdd = false; openId = it }
+
         conv != null -> {
             val other = conv.otherUid
             val isBlocked = other != null && blocked.contains(other)
-            ChatScreen(
-                conv = conv,
-                blocked = isBlocked,
-                onBack = { openId = null },
-                onCall = { video -> call = CallState(conv.title, video) },
-                onToggleBlock = { if (other != null) FireRepo.setBlocked(other, !isBlocked) },
-                onAddMembers = { membersFor = conv.id },
-                onLeaveGroup = {
-                    scope.launch {
-                        try {
-                            FireRepo.leaveGroup(conv.id)
-                            openId = null
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (e: Exception) {
-                            toast("Qrupdan çıxmaq alınmadı")
+            val key = chatKey(conv)
+            if (ContactPrefs.isLocked(key) && unlockedId != key) {
+                ChatLockGate(conv.title, onUnlocked = { unlockedId = key }, onCancel = { openId = null })
+            } else if (showInfo && !conv.isGroup) {
+                ContactScreen(
+                    conv = conv,
+                    blocked = isBlocked,
+                    onBack = { showInfo = false },
+                    onCall = { video -> startCall(conv.otherUid, ContactPrefs.nickname(key) ?: conv.title, video) },
+                    onToggleBlock = { if (other != null) FireRepo.setBlocked(other, !isBlocked) }
+                )
+            } else if (showInfo && conv.isGroup) {
+                GroupInfoScreen(
+                    conv = conv,
+                    onBack = { showInfo = false },
+                    onAddMembers = { membersFor = conv.id },
+                    onLeave = {
+                        scope.launch {
+                            try {
+                                FireRepo.leaveGroup(conv.id)
+                                showInfo = false
+                                openId = null
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                toast("Qrupdan çıxmaq alınmadı")
+                            }
                         }
                     }
-                }
-            )
+                )
+            } else {
+                ChatScreen(
+                    conv = conv,
+                    blocked = isBlocked,
+                    onBack = { openId = null; unlockedId = null },
+                    onCall = { video -> startCall(conv.otherUid, ContactPrefs.nickname(key) ?: conv.title, video) },
+                    onToggleBlock = { if (other != null) FireRepo.setBlocked(other, !isBlocked) },
+                    onAddMembers = { membersFor = conv.id },
+                    onLeaveGroup = {
+                        scope.launch {
+                            try {
+                                FireRepo.leaveGroup(conv.id)
+                                openId = null
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                toast("Qrupdan çıxmaq alınmadı")
+                            }
+                        }
+                    },
+                    onOpenInfo = { showInfo = true }
+                )
+            }
         }
 
         showSettings -> SettingsScreen(onBack = { showSettings = false }, onLogout = onLogout)
@@ -241,7 +326,7 @@ private fun HomeHost(onLogout: () -> Unit) {
                 floatingActionButton = {
                     if (tabIndex <= 1) {
                         FloatingActionButton(
-                            onClick = { dialog = if (tabIndex == 0) DialogType.ADD_CONTACT else DialogType.GROUP_MENU },
+                            onClick = { if (tabIndex == 0) showAdd = true else dialog = DialogType.GROUP_MENU },
                             containerColor = Orange,
                             contentColor = Color.Black
                         ) { Icon(Icons.Default.Add, null) }
@@ -249,10 +334,10 @@ private fun HomeHost(onLogout: () -> Unit) {
                 }
             ) { padding ->
                 when (HomeTab.entries[tabIndex]) {
-                    HomeTab.CHATS -> ChatsTab(chats, blocked, padding) { openId = it }
+                    HomeTab.CHATS -> ChatsTabV2(chats, blocked, padding, onOpen = { openId = it }, onSearch = { showSearch = true })
+                    HomeTab.STATUS -> StatusTab(padding, chats, onCreate = { creatingStatus = true }, onView = { viewing = it })
                     HomeTab.GROUPS -> GroupsTab(groups, padding) { openId = it }
-                    HomeTab.CALLS -> CallsTab(callLog, padding) { name, video -> call = CallState(name, video) }
-                    HomeTab.PROFILE -> ProfileScreen(modifier = Modifier.padding(padding))
+                    HomeTab.CALLS -> CallsTab(callLog, padding) { item -> startCall(item.peerUid, item.name, item.video) }                    HomeTab.PROFILE -> ProfileScreen(modifier = Modifier.padding(padding))
                 }
             }
 
@@ -425,7 +510,7 @@ private fun GroupsTab(groups: List<GroupItem>, padding: PaddingValues, onOpen: (
 private fun CallsTab(
     calls: List<CallItem>,
     padding: PaddingValues,
-    onRedial: (String, Boolean) -> Unit
+    onRedial: (CallItem) -> Unit
 ) {
     Column(Modifier.padding(padding).fillMaxSize()) {
         if (calls.isEmpty()) {
@@ -436,14 +521,13 @@ private fun CallsTab(
                     ListItem(
                         headlineContent = { Text(c.name) },
                         supportingContent = {
-                            Text("${if (c.video) "Video" else "Səsli"} • Çıxan • ${formatDuration(c.seconds * 1000)} • ${c.time}")
+                            Text("${if (c.video) "Video" else "Səsli"} • ${if (c.incoming) (if (c.answered) "Gələn" else "Buraxılmış") else "Çıxan"} • ${formatDuration(c.seconds * 1000)} • ${c.time}")
                         },
                         leadingContent = { Avatar(c.name) },
                         trailingContent = {
                             Icon(if (c.video) Icons.Default.Videocam else Icons.Default.Call, null, tint = Orange)
                         },
-                        modifier = Modifier.clickable { onRedial(c.name, c.video) }
-                    )
+                        modifier = Modifier.clickable { onRedial(c) }                    )
                 }
             }
         }

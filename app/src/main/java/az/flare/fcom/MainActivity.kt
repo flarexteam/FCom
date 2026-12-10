@@ -1,7 +1,7 @@
 package az.flare.fcom
 
 import android.os.Bundle
-import androidx.activity.ComponentActivity
+import androidx.fragment.app.FragmentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.Crossfade
@@ -15,11 +15,12 @@ import az.flare.fcom.ui.auth.AuthViewModel
 import az.flare.fcom.ui.auth.CodeScreen
 import az.flare.fcom.ui.auth.LoginScreen
 
-class MainActivity : ComponentActivity() {
+class MainActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         AppSettings.init(this)
+        if (android.os.Build.VERSION.SDK_INT >= 33) requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 1)
         setContent {
             FlareTheme {
                 val vm: AuthViewModel = viewModel()

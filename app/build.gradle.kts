@@ -54,6 +54,8 @@ dependencies {
     implementation("io.coil-kt.coil3:coil-network-okhttp:3.3.0")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("com.google.firebase:firebase-database")
+    implementation("io.getstream:stream-webrtc-android:1.3.10")
+    implementation("androidx.biometric:biometric:1.1.0")
     implementation("com.google.firebase:firebase-messaging")
     implementation(platform(libs.firebase.bom))
     implementation(libs.firebase.auth)
